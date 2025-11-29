@@ -3,6 +3,8 @@ from typing import Optional
 
 from .db import get_connexion, get_db_mdp
 from .crypto import generer_sel,b64_encode,b64_decode,hash_master_password,deriver_cle_aes,chiffrer_mdp,dechiffrer_mdp
+import secrets
+import string
 
 def _get_utilisateur(username:str)-> Optional[tuple]:
     conn = get_connexion()
@@ -143,3 +145,110 @@ def show_mdp(nom:str,mdp_master:str,label:str):
     ciphertext, nonce, tag = row
     brut = dechiffrer_mdp(ciphertext, nonce, tag, cle)
     print(f"--> Mots de passe pour {label} est: {brut}")
+
+def generer_mdp(length: int = 16) -> str:
+    """
+    Génère un mot de passe aléatoire sécurisé de la longueur fournie.
+    Ne stocke rien, retourne la chaîne générée.
+    """
+    if length <= 0:
+        raise ValueError("length must be positive")
+    alphabet = string.ascii_letters + string.digits + string.punctuation
+    alphabet = alphabet.replace(" ", "")
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+def supprimer_mdp(nom: str, mdp_master: str, label: str):
+    ligne_user = _get_utilisateur(nom)
+    
+    # erreur si existe pas
+    if not ligne_user:
+        print(f"[ERREUR] l'utilisateur '{nom}' n'existe pas.")
+        return
+    
+    # check de mdp master
+    if not _verifier_mdp_master(ligne_user, mdp_master):
+        print("[ERREUR] Master password invalide")
+        return
+    
+    # besions de id
+    user_id, _, _, _, _ = ligne_user
+    
+    conn = get_connexion()
+    cur = conn.cursor()
+    
+    # vérifier que le label existe
+    cur.execute("""
+        SELECT id FROM passwords
+        WHERE user_id = ? AND label = ?;
+    """, (user_id, label))
+    row = cur.fetchone()
+    
+    if not row:
+        print(f"[ERREUR] Pas de mots de passe pour la label: '{label}'.")
+        conn.close()
+        return
+    
+    # demander confirmation
+    confirmation = input(f"Êtes-vous sûr de vouloir supprimer '{label}' ? (o/n): ").strip().lower()
+    
+    if confirmation != 'o':
+        print("[INFO] Suppression annulée.")
+        conn.close()
+        return
+    
+    # supprimer
+    try:
+        cur.execute("""
+            DELETE FROM passwords
+            WHERE user_id = ? AND label = ?;
+        """, (user_id, label))
+        conn.commit()
+        print(f"[INFO] Mots de passe '{label}' supprimé pour '{nom}'.")
+    finally:
+        conn.close()
+
+def lister_mdp(nom: str, mdp_master: str):
+    ligne_user = _get_utilisateur(nom)
+    
+    # erreur si existe pas
+    if not ligne_user:
+        print(f"[ERREUR] l'utilisateur '{nom}' n'existe pas.")
+        return
+    
+    # check de mdp master
+    if not _verifier_mdp_master(ligne_user, mdp_master):
+        print("[ERREUR] Master password invalide")
+        return
+    
+    # besions de id
+    user_id, _, _, _, _ = ligne_user
+    
+    conn = get_connexion()
+    cur = conn.cursor()
+    
+    # récupérer tous les labels
+    cur.execute("""
+        SELECT label FROM passwords
+        WHERE user_id = ?
+        ORDER BY label;
+    """, (user_id,))
+    rows = cur.fetchall()
+    conn.close()
+    
+    if not rows:
+        print(f"[INFO] Aucun mot de passe enregistré pour '{nom}'.")
+        return
+    
+    print(f"[INFO] Labels pour '{nom}':")
+    for row in rows:
+        label = row[0]
+        print(f"  - {label}")
+
+def generer_mdp_afficher(length: int = 16):
+    """
+    Génère et affiche une seule fois le mot de passe.
+    Usage CLI : déclencher cette fonction puis quitter.
+    """
+    pwd = generer_mdp(length)
+    print(f"[INFO] Mot de passe généré ({length}): {pwd}")
+    return pwd
